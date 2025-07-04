@@ -1,0 +1,72 @@
+import os
+import numpy as np
+import soundfile as sf
+import matplotlib.pyplot as plt
+from musdb import DB
+
+def compute_sdr(original, estimated):
+    original = np.asarray(original).flatten()
+    estimated = np.asarray(estimated).flatten()
+
+    min_len = min(len(original), len(estimated))
+    original = original[:min_len]
+    estimated = estimated[:min_len]
+
+    signal_energy = np.sum(original ** 2)
+    error_energy = np.sum((estimated - original) ** 2)
+
+    if error_energy == 0:
+        return float('inf')
+    return 10 * np.log10(signal_energy / error_energy)
+
+def compute_dataset_sdr(dataset_path, estimate_path, label, max_tracks=10):
+    sdr_scores = []
+    track_names = []
+
+    mus = DB(root=dataset_path)
+    for i, track in enumerate(mus):
+        if i >= max_tracks:
+            break
+
+        track_name = track.name
+        track_names.append(track_name)
+
+        # Load ground truth vocals
+        vocals = track.targets["vocals"].audio
+
+        # Load model estimate
+        estimate_file = os.path.join(estimate_path, f"{track_name}.wav")
+        if not os.path.exists(estimate_file):
+            print(f"[!] Estimate not found for {track_name}")
+            sdr_scores.append(np.nan)
+            continue
+
+        estimated, _ = sf.read(estimate_file)
+        sdr = compute_sdr(vocals, estimated)
+        sdr_scores.append(sdr)
+
+    return track_names, sdr_scores
+
+# Paths
+musdb_path = "MUSDB18"
+moises_path = "moisesdb23_labelnoise_v1.0/audio"
+estimates_musdb = "estimates/musdb18"
+estimates_moises = "estimates/moisesdb23"
+
+# Compute SDR for both datasets
+tracks1, sdr1 = compute_dataset_sdr(musdb_path, estimates_musdb, label="MUSDB18")
+tracks2, sdr2 = compute_dataset_sdr(moises_path, estimates_moises, label="MoisesDB")
+
+# Plotting
+plt.figure(figsize=(12, 6))
+x = np.arange(len(tracks1))
+plt.bar(x - 0.2, sdr1, width=0.4, label='MUSDB18', color='skyblue')
+x2 = np.arange(len(tracks2))
+plt.bar(x2 + 0.2, sdr2, width=0.4, label='MoisesDB', color='salmon')
+
+plt.xticks(ticks=x, labels=tracks1, rotation=45, ha='right')
+plt.ylabel('SDR (dB)')
+plt.title('SDR Comparison: MUSDB18 vs MoisesDB23')
+plt.legend()
+plt.tight_layout()
+plt.show()
