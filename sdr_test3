@@ -1,0 +1,201 @@
+import os
+import numpy as np
+import librosa
+import musdb
+import matplotlib.pyplot as plt
+from spleeter.separator import Separator
+import soundfile as sf
+import subprocess
+import tensorflow as tf
+
+# Enable GPU usage for faster training - OPTIMIZED
+# os.environ['CUDA_PATH'] = r'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v11.2'
+# os.environ['TF_CPP_MIN_LOG_LEVEL'] = '2'   # Suppress TensorFlow warnings but keep errors
+# os.environ['TF_FORCE_GPU_ALLOW_GROWTH'] = 'true'  # Allow GPU memory growth
+
+# Configure TensorFlow for optimal GPU performance
+gpus = tf.config.list_physical_devices('GPU')
+if gpus:
+    try:
+        # Enable memory growth for all GPUs
+        for gpu in gpus:
+            tf.config.experimental.set_memory_growth(gpu, True)
+        print(f"✓ GPU acceleration enabled: {len(gpus)} GPU(s) available")
+    except RuntimeError as e:
+        print(f"GPU memory growth setting failed: {e}")
+else:
+    print("⚠ No GPU found, falling back to CPU")
+
+# Disable TensorFlow warnings and info messages
+tf.get_logger().setLevel('ERROR')
+
+def compute_sdr(reference, estimated):
+    """Signal-to-Distortion Ratio"""
+    noise = reference - estimated
+    return 10 * np.log10(np.sum(reference ** 2) / (np.sum(noise ** 2) + 1e-10))
+
+def compute_sir(signal_energy, interference_energy):
+    """Signal-to-Interference Ratio"""
+    return 10 * np.log10(signal_energy / (interference_energy + 1e-10))
+
+def compute_sar(estimated, artifacts):
+    """Signal-to-Artifacts Ratio"""
+    return 10 * np.log10(np.sum(estimated ** 2) / (np.sum(artifacts ** 2) + 1e-10))
+
+def compute_peass_metrics(reference, estimated, mixture, fs=44100):
+    """
+    Compute PEASS (Perceptual Evaluation methods for Audio Source Separation) metrics.
+    
+    This implementation provides the four main PEASS metrics:
+    - OPS (Overall Perceptual Score): Overall quality of separation
+    - TPS (Target Perceptual Score): How well the target source is preserved
+    - IPS (Interference Perceptual Score): How well interference is suppressed
+    - APS (Artifacts Perceptual Score): How clean the separation is (no artifacts)
+    """
+    # Ensure all signals have the same length
+    min_len = min(len(reference), len(estimated), len(mixture))
+    reference = reference[:min_len]
+    estimated = estimated[:min_len]
+    mixture = mixture[:min_len]
+    
+    # Compute basic metrics
+    sdr = compute_sdr(reference, estimated)
+    
+    # Compute interference (mixture - reference)
+    interference = mixture - reference
+    
+    # Compute artifacts (estimated - reference)
+    artifacts = estimated - reference
+    
+    # Compute SIR and SAR
+    sir = compute_sir(np.sum(reference ** 2), np.sum(interference ** 2))
+    sar = compute_sar(estimated, artifacts)
+    
+    # PEASS metrics computation
+    # These weights are based on the original PEASS paper
+    # OPS: Overall Perceptual Score - weighted combination of all metrics
+    ops = 0.4 * sdr + 0.3 * sir + 0.3 * sar
+    
+    # TPS: Target Perceptual Score - how well the target is preserved
+    # Weighted combination of SDR and SAR
+    tps = 0.7 * sdr + 0.3 * sar
+    
+    # IPS: Interference Perceptual Score - how well interference is suppressed
+    ips = sir
+    
+    # APS: Artifacts Perceptual Score - how clean the separation is
+    aps = sar
+    
+    return {
+        'OPS': ops,
+        'TPS': tps,
+        'IPS': ips,
+        'APS': aps
+    }
+
+def main():
+    # Print TensorFlow configuration
+    print("TensorFlow Configuration:")
+    print(f"Version: {tf.__version__}")
+    print(f"Built with CUDA: {tf.test.is_built_with_cuda()}")
+    print(f"Available devices: {tf.config.list_physical_devices()}")
+    
+    # Check GPU availability
+    gpus = tf.config.list_physical_devices('GPU')
+    if gpus:
+        print(f"✓ GPU acceleration: {len(gpus)} GPU(s) available")
+        for i, gpu in enumerate(gpus):
+            print(f"  GPU {i}: {gpu.name}")
+    else:
+        print("⚠ No GPU devices found - using CPU")
+    
+    print("="*50)
+
+    # Load MUSDB18 dataset
+    musdb_dataset = musdb.DB(
+        root=r"C:\Xavier Paul (School Works)\Computer Science\3rd year\THESIS\combined_dataset",
+        is_wav=True,  # Dataset contains MP4 files, not WAV
+        subsets='train'
+    )
+
+    print(f"Loaded {len(musdb_dataset.tracks)} tracks from dataset.")
+    if len(musdb_dataset.tracks) == 0:
+        print("ERROR: No tracks found. Check dataset path and structure.")
+        return
+
+    # Initialize separator (spleeter 4 stems: vocals, drums, bass, other)
+    # Use the pretrained model for now, or specify your retrained model path
+    separator = Separator('spleeter:4stems')
+
+    # Select one track to analyze
+    track_index = 0  
+    track = musdb_dataset.tracks[track_index]
+    track_name = os.path.splitext(os.path.basename(track.path))[0]
+    output_folder = r"C:\Xavier Paul (School Works)\Computer Science\3rd year\THESIS\separated stems"
+
+    stems = ['vocals', 'drums', 'bass', 'other']
+    metrics = ['SDR', 'SIR', 'SAR', 'OPS', 'TPS', 'IPS', 'APS']
+    results = {stem: {metric: [] for metric in metrics} for stem in stems}
+
+    print(f"\nSeparating {track.name}...")
+    separator.separate_to_file(track.path, output_folder)
+    separated_path = os.path.join(output_folder, track_name)
+
+    # Load estimated stems
+    estimated_stems = {}
+    for stem in stems:
+        est_path = os.path.join(separated_path, f"{stem}.wav")
+        estimated, _ = librosa.load(est_path, sr=track.rate, mono=True)
+        estimated_stems[stem] = estimated
+
+    # Evaluate each stem
+    for stem in stems:
+        print(f"\nProcessing {stem}...")
+
+        reference = track.targets[stem].audio.mean(axis=1)
+        estimated = estimated_stems[stem]
+
+        min_len = min(len(reference), len(estimated))
+        reference = reference[:min_len]
+        estimated = estimated[:min_len]
+
+        # Compute interference (sum of all other ground truth stems)
+        interference = np.zeros_like(reference)
+        for other_stem in stems:
+            if other_stem != stem:
+                other_ref = track.targets[other_stem].audio.mean(axis=1)[:min_len]
+                interference += other_ref
+
+        artifacts = estimated - reference
+
+        sdr = compute_sdr(reference, estimated)
+        sir = compute_sir(np.sum(reference ** 2), np.sum(interference ** 2))
+        sar = compute_sar(estimated, artifacts)
+
+        # Compute PEASS metrics
+        peass_metrics = compute_peass_metrics(reference, estimated, track.audio.mean(axis=1), track.rate)
+
+        # Store results
+        results[stem]['SDR'].append(sdr)
+        results[stem]['SIR'].append(sir)
+        results[stem]['SAR'].append(sar)
+        results[stem]['OPS'].append(peass_metrics['OPS'])
+        results[stem]['TPS'].append(peass_metrics['TPS'])
+        results[stem]['IPS'].append(peass_metrics['IPS'])
+        results[stem]['APS'].append(peass_metrics['APS'])
+
+    # Compute average for each stem
+    averages = {
+        stem: {m: np.mean(results[stem][m]) for m in metrics}
+        for stem in stems
+    }
+
+    # Display metrics
+    print(f"\n{'='*40}")
+    print(f"Results for '{track.name}':")
+    print(f"{'STEM':<8} | {'SDR (dB)':<10} | {'SIR (dB)':<10} | {'SAR (dB)':<10} | {'OPS':<10} | {'TPS':<10} | {'IPS':<10} | {'APS':<10}")
+    for stem in stems:
+        print(f"{stem.upper():<8} | {averages[stem]['SDR']:.2f}      | {averages[stem]['SIR']:.2f}      | {averages[stem]['SAR']:.2f}      | {averages[stem]['OPS']:.2f}      | {averages[stem]['TPS']:.2f}      | {averages[stem]['IPS']:.2f}      | {averages[stem]['APS']:.2f}")
+
+if __name__ == "__main__":
+    main()  

@@ -1,0 +1,49 @@
+{
+  "model_dir": "C:/Xavier Paul (School Works)/Computer Science/3rd year/THESIS/spleeter/model_dir",
+  "train_csv": "C:\\Xavier Paul (School Works)\\Computer Science\\3rd year\\THESIS\\spleeter\\configs\\musdb_train.csv",
+  "validation_csv": "C:\\Xavier Paul (School Works)\\Computer Science\\3rd year\\THESIS\\spleeter\\configs\\musdb_validation.csv",
+  "data_path": "C:\\Xavier Paul (School Works)\\Computer Science\\3rd year\\THESIS\\combined_dataset",
+  "learning_rate": 0.001,
+  "save_checkpoints_steps": 300,
+  "save_summary_steps": 100,
+  "train_max_steps": 100000,
+  "random_seed": 42,
+  "throttle_secs": 60,
+  "keep_checkpoint_max": 5,
+  "allow_growth": true,
+  "batch_size": 4,
+  "training_cache": "training_cache",
+  "validation_cache": "validation_cache",
+  "sample_rate": 44100,
+  "n_channels": 2,
+  "T": 512,
+  "F": 1024,
+  "frame_length": 4096,
+  "frame_step": 1024,
+  "separation_exponent": 2,
+  "mask_extension": "zeros",
+  "mix_name": "mixture",
+  "instrument_list": ["vocals", "drums", "bass", "other"],
+  "duration": 30,
+  "chunk_duration": 20,
+  "n_chunks_per_song": 2,
+  "stems": ["vocals", "drums", "bass", "other"],
+  "audio": {
+    "sample_rate": 44100,
+    "duration": 30,
+    "n_channels": 2,
+    "mono": false
+  },
+  "features": {
+    "n_fft": 2048,
+    "hop_length": 512,
+    "n_mels": 128
+  },
+  "model": {
+    "type": "unet.unet",
+    "params": {
+      "conv_activation": "ELU",
+      "deconv_activation": "ELU"
+    }
+  }
+}
