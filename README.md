@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # MUSDB 2018 Dataset
 
 The _musdb18_ consists of 150 songs of different styles along with the images of their constitutive objects.
@@ -173,3 +174,6 @@ The data from _musdb18_ is composed of several different sources:
 - Young Griffo - Facade,Heavy Metal,DSD,Restricted
 - Young Griffo - Pennies,Heavy Metal,DSD,Restricted
 - Zeno - Signs,Pop/Rock,DSD,Restricted
+=======
+# SPLEETER-V3-
+>>>>>>> a0111d2c7fd300336281c70dda13e5559c15b736
